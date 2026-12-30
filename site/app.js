@@ -47,13 +47,14 @@ async function post(url,body){
  const returning={Prefer:'return=representation'}
  if(url==='/logout'){
  try{await request('/auth/v1/logout?scope=local','POST',undefined,token)}
- finally{remember(null);location.replace('/admindashbord/')}
+ finally{remember(null);location.reload()}
  return
  }
  if(url.startsWith('/note')){
  if(!body.trim()||new Blob([body]).size>1048576)throw Error('Enter a nonempty note up to 1 MB.')
  const saved=id?await request(path,'PATCH',{body},token,returning):await request(posts,'POST',{kind:'text',name:'Note.txt',body},token,returning)
  if(!saved.length)throw Error('Note not saved. Refresh and try again.')
+ return saved[0]
  }else if(url.startsWith('/upload')){
  if(!body.size)throw Error('This file is empty.')
  const ext=body.name.toLowerCase().match(/[.]([a-z0-9]{1,12})$/)?.[1]||'bin'
@@ -63,7 +64,7 @@ async function post(url,body){
  const mime=kind==='image'?'image/'+images[ext]:kind==='audio'?'audio/'+sounds[ext]:'application/octet-stream'
  const key=crypto.randomUUID()+'.'+(kind==='file'?'bin':ext)
  await request(store+bucket+'/'+key,'POST',body,token,{'Content-Type':mime,'Cache-Control':'max-age=60'})
- try{await request(posts,'POST',{name:body.name,kind,object_key:key},token,returning)}
+ try{return (await request(posts,'POST',{name:body.name,kind,object_key:key},token,returning))[0]}
  catch(err){
  const check=await request(posts+'?select=id&object_key=eq.'+key)
  if(!check.length){await removeFile(key,token);throw err}
@@ -98,64 +99,4 @@ async function init(){
  try{session=JSON.parse(sessionStorage.getItem('ws-auth'));if(session)await verify()}
  catch{remember(null)}
  button.disabled=false
-}
-init()
-function start(){
-const main=$('main'),editor=$('#editor'),area=$('textarea'),picker=$('#files'),admin=!!editor
-let editing,old='',seq=0
-async function publish(url,body){
- try{await post(url,body);await render();return true}catch(e){alert(e.message);return false}
-}
-function edit(row){editing=row;area.value=row?.body||'';editor.showModal();area.focus()}
-if(admin){
- $('#out').onclick=async()=>{await post('/logout');location.replace('/admindashbord')}
- $('#note').onclick=()=>edit()
- $('#cancel').onclick=()=>editor.close()
- $('#save').onclick=async()=>{if(area.value.trim()){
- $('#save').disabled=true
- if(await publish('/note'+(editing?'?id='+editing.id:''),area.value))editor.close()
- $('#save').disabled=false}}
- $('#add').onclick=$('#hint').onclick=()=>picker.click()
- async function upload(list){
- for(let f of list){
- if(f.size>52428800){alert('Maximum 50 MB per file.');continue}
- if(/\.txt$/i.test(f.name)||f.type==='text/plain')await publish('/note',await f.text())
- else await publish('/upload?name='+encodeURIComponent(f.name),f)
- }}
- picker.onchange=()=>{upload([...picker.files]);picker.value=''}
- function receive(d){if(editor.open||$('#view').open)return;if(d.files.length)upload([...d.files]);else{let body=d.getData('text/plain');if(body.trim())publish('/note',body)}}
- window.ondragover=e=>{e.preventDefault();document.body.classList.add('over')}
- window.ondragleave=()=>document.body.classList.remove('over')
- window.ondrop=e=>{e.preventDefault();document.body.classList.remove('over');receive(e.dataTransfer)}
- window.onpaste=e=>{if(!editor.open){e.preventDefault();receive(e.clipboardData)}}
-}
-$('#view').onclick=()=>$('#view').close()
-function el(p,t,text=''){let n=document.createElement(t);n.textContent=text;p.append(n);return n}
-async function render(){
- const ticket=++seq,rows=await listPosts(),raw=JSON.stringify(rows)
- if(ticket!==seq||raw===old)return
- old=raw
- if(admin)$('#hint').hidden=!!rows.length
- const ids=new Set(rows.map(r=>r.id))
- for(const node of [...main.children])if(!ids.has(node.id))node.remove()
- rows.forEach((row,i)=>{
- let card=document.getElementById(row.id)
- if(card){if(row.kind==='text')card.querySelector('p').textContent=row.body;return}
- card=document.createElement('article');card.id=row.id;main.insertBefore(card,main.children[i]||null)
- const u=mediaURL(row)
- if(row.kind==='text')el(card,'p',row.body).dir='auto'
- else if(row.kind==='image'){let img=el(card,'img');img.alt=row.name;img.loading='lazy';img.src=u;img.onclick=()=>{$('#view img').src=u;$('#view').showModal()}}
- else if(row.kind==='audio'){let audio=el(card,'audio');audio.controls=true;audio.preload='metadata';audio.src=u}
- if(!admin&&row.kind!=='file')return
- let foot=el(card,'footer')
- if(row.kind!=='text'){let a=el(foot,'a',row.name);a.download=row.name;a.href=u+'?download='+encodeURIComponent(row.name);a.title='Download '+row.name}
- if(!admin)return
- if(row.kind==='text')el(foot,'button','Edit').onclick=()=>edit(row)
- let del=el(foot,'button','×');del.title='Delete';del.setAttribute('aria-label','Delete '+row.name);del.onclick=()=>{if(confirm('Delete this post from the homepage?'))publish('/delete?id='+row.id)}
- })
-}
-const refresh=()=>render().catch(e=>{console.warn(e.message);if(admin)$("#hint").textContent=e.message})
-refresh();setInterval(()=>{if(!document.hidden)refresh()},12000)
-window.onpageshow=e=>{if(e.persisted&&admin)location.reload();else refresh()}
-window.onfocus=refresh;document.onvisibilitychange=()=>{if(!document.hidden)refresh()}
 }
